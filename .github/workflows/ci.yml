@@ -42,6 +42,9 @@ jobs:
 
       - name: Sync (3.13, dev + llm + train-dpo + stt + modal)
         id: sync-313
+        # llm: spawnllm judges. train-dpo: torch (DPO loss else skips). stt: transcribe-cpp for
+        # the FakeModel suite. modal: real-SDK FILE-registration proof. Others stay out —
+        # macOS-only or mocked.
         run: uv sync --extra dev --extra llm --extra train-dpo --extra stt --extra modal
 
       - name: Type check (ty, warnings only)
@@ -53,6 +56,7 @@ jobs:
 
       - name: STT integration (real moonshine-tiny weights, CPU)
         if: ${{ !cancelled() && steps.sync-313.outcome == 'success' }}
+        # ~34MB Q8 GGUF at the pinned revision decoding the committed fixture; Metal smokes stay dev-only.
         run: uv run pytest tests/test_stt.py --run-live -k test_live_moonshine_tiny_batch_transcribes_the_fixture
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
@@ -66,6 +70,9 @@ jobs:
           uv pip install --python .wheel-smoke/bin/python dist/*.whl
           .wheel-smoke/bin/athome --help
 
+      # stream-trade runs Python 3.14 free-threaded: athome core must import with the
+      # GIL still disabled (a non-free-threaded extension wheel silently re-enables it).
+      # These steps are the empirical verdict on every core dep's free-threaded support.
       - name: Sync (3.14t, dev)
         id: sync-314t
         if: ${{ !cancelled() && steps.setup-uv.outcome == 'success' }}
