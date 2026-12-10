@@ -1,0 +1,112 @@
+name: Nightly
+
+on:
+  schedule:
+    - cron: "41 10 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.check.outputs.run }}
+    steps:
+      - name: Check main changes in last 25h
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          since=$(date -u -d '25 hours ago' +%Y-%m-%dT%H:%M:%SZ)
+          if ! commits=$(gh api "repos/${GITHUB_REPOSITORY}/commits?sha=main&since=${since}&per_page=100"); then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          count=$(jq 'length' <<<"$commits")
+          if [ "$count" -eq 0 ]; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          head=$(jq -r '.[0].sha' <<<"$commits")
+          base=$(jq -r '.[-1].parents[0].sha // empty' <<<"$commits")
+          if [ -z "$base" ] || [ "$count" -ge 100 ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if ! compare=$(gh api "repos/${GITHUB_REPOSITORY}/compare/${base}...${head}"); then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [ "$(jq '(.files // []) | length' <<<"$compare")" -ge 300 ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          files=$(jq -r '(.files // [])[] | .filename, (.previous_filename // empty)' <<<"$compare")
+          while IFS= read -r file; do
+            [ -z "$file" ] && continue
+            case "$file" in
+              AGENTS.md|CLAUDE.md|.claude/*|.mcp.json|.github/workflows/guides.yml|.github/workflows/cc-notes.yml|.github/workflows/autobump.yml)
+                ;;
+              *)
+                echo "run=true" >> "$GITHUB_OUTPUT"
+                exit 0
+                ;;
+            esac
+          done <<<"$files"
+
+          echo "run=false" >> "$GITHUB_OUTPUT"
+
+  test:
+    needs: gate
+    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || needs.gate.outputs.run == 'true') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install uv
+        id: setup-uv
+        uses: astral-sh/setup-uv@v8.2.0
+        with:
+          python-version: "3.14"
+          cache-dependency-glob: uv.lock
+
+      - name: Sync (3.14, dev + llm + train-dpo + stt + modal)
+        id: sync
+        run: uv sync --extra dev --extra llm --extra train-dpo --extra stt --extra modal
+
+      - name: Type check (ty, warnings only)
+        continue-on-error: true
+        run: uvx prek run ty --all-files
+
+      - name: Test (3.14, pytest)
+        run: uv run pytest
+
+      - name: STT integration (real moonshine-tiny weights, CPU)
+        if: ${{ !cancelled() && steps.sync.outcome == 'success' }}
+        run: uv run pytest tests/test_stt.py --run-live -k test_live_moonshine_tiny_batch_transcribes_the_fixture
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+
+      - name: Build + smoke-test wheel in a fresh venv
+        if: ${{ !cancelled() && steps.setup-uv.outcome == 'success' }}
+        run: |
+          uv build
+          rm -rf .wheel-smoke
+          uv venv --seed .wheel-smoke
+          uv pip install --python .wheel-smoke/bin/python dist/*.whl
+          .wheel-smoke/bin/athome --help
