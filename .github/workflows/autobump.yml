@@ -2,6 +2,9 @@ name: Autobump
 on:
   push:
     branches: [main]
+    paths:
+      - "plugin/**"
+      - ".claude-plugin/**"
   schedule:
     - cron: "23 10 * * 1"
   workflow_dispatch:

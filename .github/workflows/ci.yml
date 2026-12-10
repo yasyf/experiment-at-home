@@ -3,8 +3,24 @@ name: CI
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - "AGENTS.md"
+      - "CLAUDE.md"
+      - ".claude/**"
+      - ".mcp.json"
+      - ".github/workflows/guides.yml"
+      - ".github/workflows/cc-notes.yml"
+      - ".github/workflows/autobump.yml"
   pull_request:
     branches: [main]
+    paths-ignore:
+      - "AGENTS.md"
+      - "CLAUDE.md"
+      - ".claude/**"
+      - ".mcp.json"
+      - ".github/workflows/guides.yml"
+      - ".github/workflows/cc-notes.yml"
+      - ".github/workflows/autobump.yml"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -14,20 +30,18 @@ jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        python-version: ["3.13", "3.14"]
     steps:
       - uses: actions/checkout@v7
 
       - name: Install uv
+        id: setup-uv
         uses: astral-sh/setup-uv@v8.2.0
         with:
-          python-version: ${{ matrix.python-version }}
+          python-version: "3.13"
           cache-dependency-glob: uv.lock
 
-      - name: Sync (dev + llm + train-dpo + stt + modal)
+      - name: Sync (3.13, dev + llm + train-dpo + stt + modal)
+        id: sync-313
         # llm: spawnllm judges. train-dpo: torch (DPO loss else skips). stt: transcribe-cpp for
         # the FakeModel suite. modal: real-SDK FILE-registration proof. Others stay out —
         # macOS-only or mocked.
@@ -37,16 +51,18 @@ jobs:
         continue-on-error: true
         run: uvx prek run ty --all-files
 
-      - name: Test (pytest)
+      - name: Test (3.13, pytest)
         run: uv run pytest
 
       - name: STT integration (real moonshine-tiny weights, CPU)
+        if: ${{ !cancelled() && steps.sync-313.outcome == 'success' }}
         # ~34MB Q8 GGUF at the pinned revision decoding the committed fixture; Metal smokes stay dev-only.
         run: uv run pytest tests/test_stt.py --run-live -k test_live_moonshine_tiny_batch_transcribes_the_fixture
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
 
       - name: Build + smoke-test wheel in a fresh venv
+        if: ${{ !cancelled() && steps.setup-uv.outcome == 'success' }}
         run: |
           uv build
           rm -rf .wheel-smoke
@@ -54,27 +70,23 @@ jobs:
           uv pip install --python .wheel-smoke/bin/python dist/*.whl
           .wheel-smoke/bin/athome --help
 
-  # stream-trade runs Python 3.14 free-threaded: athome core must import with the
-  # GIL still disabled (a non-free-threaded extension wheel silently re-enables it).
-  # This job is the empirical verdict on every core dep's free-threaded support.
-  freethreaded:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v7
+      # stream-trade runs Python 3.14 free-threaded: athome core must import with the
+      # GIL still disabled (a non-free-threaded extension wheel silently re-enables it).
+      # These steps are the empirical verdict on every core dep's free-threaded support.
+      - name: Sync (3.14t, dev)
+        id: sync-314t
+        if: ${{ !cancelled() && steps.setup-uv.outcome == 'success' }}
+        env:
+          UV_PROJECT_ENVIRONMENT: .venv-ft
+        run: uv sync --python 3.14t --extra dev
 
-      - name: Install uv
-        uses: astral-sh/setup-uv@v8.2.0
-        with:
-          python-version: "3.14t"
-          cache-dependency-glob: uv.lock
-
-      - name: Sync (dev)
-        run: uv sync --extra dev
-
-      - name: Import every core module with the GIL still disabled
+      - name: Import every core module with the GIL still disabled (3.14t)
+        if: ${{ !cancelled() && steps.sync-314t.outcome == 'success' }}
+        env:
+          UV_PROJECT_ENVIRONMENT: .venv-ft
+          UV_PYTHON: "3.14t"
         run: |
-          uv run python -c "
+          uv run --no-sync python -c "
           import sys
           import athome
           import athome.cache, athome.cli, athome.config, athome.detach, athome.errors
@@ -84,5 +96,9 @@ jobs:
           print('GIL still disabled after importing athome core')
           "
 
-      - name: Test (pytest)
-        run: uv run pytest
+      - name: Test (3.14t, pytest)
+        if: ${{ !cancelled() && steps.sync-314t.outcome == 'success' }}
+        env:
+          UV_PROJECT_ENVIRONMENT: .venv-ft
+          UV_PYTHON: "3.14t"
+        run: uv run --no-sync pytest
