@@ -4,7 +4,30 @@ name: Documentation
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - "AGENTS.md"
+      - "CLAUDE.md"
+      - ".claude/**"
+      - ".mcp.json"
+      - ".github/workflows/guides.yml"
+      - ".github/workflows/cc-notes.yml"
+      - ".github/workflows/autobump.yml"
+      - "tests/**"
+      - ".github/workflows/ci.yml"
+      - ".github/workflows/release-pypi.yml"
   pull_request:
+    branches: [main]
+    paths-ignore:
+      - "AGENTS.md"
+      - "CLAUDE.md"
+      - ".claude/**"
+      - ".mcp.json"
+      - ".github/workflows/guides.yml"
+      - ".github/workflows/cc-notes.yml"
+      - ".github/workflows/autobump.yml"
+      - "tests/**"
+      - ".github/workflows/ci.yml"
+      - ".github/workflows/release-pypi.yml"
 
 concurrency:
   group: docs-${{ github.ref }}
