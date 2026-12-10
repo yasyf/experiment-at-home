@@ -58,8 +58,6 @@ jobs:
         if: ${{ !cancelled() && steps.sync-313.outcome == 'success' }}
         # ~34MB Q8 GGUF at the pinned revision decoding the committed fixture; Metal smokes stay dev-only.
         run: uv run pytest tests/test_stt.py --run-live -k test_live_moonshine_tiny_batch_transcribes_the_fixture
-        env:
-          HF_TOKEN: ${{ secrets.HF_TOKEN }}
 
       - name: Build + smoke-test wheel in a fresh venv
         if: ${{ !cancelled() && steps.setup-uv.outcome == 'success' }}

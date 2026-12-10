@@ -99,8 +99,6 @@ jobs:
       - name: STT integration (real moonshine-tiny weights, CPU)
         if: ${{ !cancelled() && steps.sync.outcome == 'success' }}
         run: uv run pytest tests/test_stt.py --run-live -k test_live_moonshine_tiny_batch_transcribes_the_fixture
-        env:
-          HF_TOKEN: ${{ secrets.HF_TOKEN }}
 
       - name: Build + smoke-test wheel in a fresh venv
         if: ${{ !cancelled() && steps.setup-uv.outcome == 'success' }}
